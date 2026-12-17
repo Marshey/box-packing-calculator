@@ -4,81 +4,116 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>段ボール計算機</title>
+    <script>
+      (() => {
+        let theme = null;
+        try { theme = localStorage.getItem("box-packing-theme"); } catch {}
+        if (!theme) {
+          const m = document.cookie.match(/(?:^|; )box-packing-theme=([^;]*)/);
+          if (m) theme = decodeURIComponent(m[1]);
+        }
+        if (theme !== "dark" && theme !== "light") {
+          theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.dataset.theme = theme;
+      })();
+    </script>
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
     <main class="app-shell">
       <header class="app-header">
         <div>
-          <p class="eyebrow">3D PACKING CALCULATOR</p>
-          <h1>段ボール必要数 計算</h1>
+          <h1>段ボール計算</h1>
         </div>
-        <button id="resetButton" class="button button-secondary" type="button">リセット</button>
+        <div class="header-actions">
+          <button id="themeButton" class="button button-secondary" type="button">ダーク</button>
+          <button id="shareButton" class="button button-secondary" type="button">共有</button>
+          <button id="resetButton" class="button button-secondary" type="button">リセット</button>
+        </div>
       </header>
 
       <section class="layout">
         <aside class="controls">
           <div class="panel">
             <div class="panel-heading">
-              <h2>段ボールのサイズ</h2>
-              <span class="unit-label">mm</span>
+              <h2>段ボール</h2>
+              <div class="panel-actions">
+                <select id="unitSelect" aria-label="単位">
+                  <option value="mm">mm</option>
+                  <option value="cm">cm</option>
+                </select>
+                <button id="addContainerButton" class="icon-button" type="button" aria-label="段ボールを追加">+</button>
+              </div>
             </div>
-            <div class="container-grid">
-              <label>幅
-                <input id="containerWidth" type="number" min="1" value="400" />
-              </label>
-              <label>奥行き
-                <input id="containerDepth" type="number" min="1" value="400" />
-              </label>
-              <label>高さ
-                <input id="containerHeight" type="number" min="1" value="400" />
-              </label>
+            <div id="containerList" class="item-list"></div>
+            <div class="preset-row">
+              <select id="presetSelect" aria-label="プリセット"></select>
+              <button id="addPresetButton" type="button">追加</button>
+              <button id="deletePresetButton" type="button">削除</button>
             </div>
           </div>
 
           <div class="panel mode-panel">
             <label for="searchMode">探索モード
               <select id="searchMode">
-                <option value="heuristic">高速探索（推奨）</option>
-                <option value="exact">全組み合わせ探索</option>
+                <option value="heuristic">高速探索</option>
+                <option value="exact">厳密探索</option>
               </select>
             </label>
             <label class="check-row">
               <input id="stabilityCheck" type="checkbox" checked />
               重力・支持面を考慮
             </label>
-            <p id="searchStatus" class="search-status">高速な候補探索で最少箱数を推定します。</p>
+            <label for="timeLimitSelect">時間上限
+              <select id="timeLimitSelect">
+                <option value="10">10秒</option>
+                <option value="30" selected>30秒</option>
+                <option value="60">60秒</option>
+                <option value="0">無制限</option>
+              </select>
+            </label>
+            <p id="searchStatus" class="search-status"></p>
+            <button id="cancelSearchButton" type="button" hidden>探索を中止</button>
           </div>
 
           <div class="panel items-panel">
             <div class="panel-heading">
-              <h2>入れる箱</h2>
+              <h2>箱</h2>
               <button id="addItemButton" class="icon-button" type="button" aria-label="箱を追加">+</button>
             </div>
             <div id="itemList" class="item-list"></div>
+            <details class="csv-box">
+              <summary>CSVから追加</summary>
+              <p class="csv-format">名前,幅,奥行き,高さ,個数,回転（可/不可）</p>
+              <textarea id="csvInput" rows="4" placeholder="箱A,200,150,100,2,可"></textarea>
+              <button id="csvAddButton" type="button">追加</button>
+              <button id="csvCopyButton" type="button">コピー</button>
+            </details>
           </div>
 
           <button id="calculateButton" class="button button-primary" type="button">
-            箱の数を計算
+            計算
           </button>
         </aside>
 
         <section class="results">
           <div id="resultSummary" class="summary" aria-live="polite">
             <div>
-              <span class="summary-label">必要な段ボール</span>
+              <span class="summary-label">必要数</span>
               <strong id="boxCount">—</strong>
               <span class="summary-unit">箱</span>
             </div>
             <div class="volume-summary">
-              <span>選択中の段ボールの充填率</span>
+              <span>充填率</span>
               <strong id="fillRate">—</strong>
+              <span id="binCombination" class="bin-combination"></span>
             </div>
           </div>
 
           <div class="visual-panel">
             <div class="panel-heading visualization-heading">
-              <h2>配置イメージ</h2>
+              <h2>配置</h2>
               <div id="binTabs" class="bin-tabs"></div>
             </div>
             <div class="canvas-wrap">
@@ -90,15 +125,16 @@
                 <button id="viewReset" type="button" title="視点をリセット">360°</button>
               </div>
               <div id="emptyState" class="empty-state">
-                箱のサイズを入力して「箱の数を計算」を押してください
+                入力して「計算」を押してください
               </div>
             </div>
           </div>
 
           <div id="itemLegend" class="item-legend"></div>
-          <p class="ai-note">このツールはAI（GitHub Copilot）によって作成されています。</p>
+          <p class="ai-note">このツールは生成AIを使用して作成されています。</p>
         </section>
       </section>
+        <div id="toast" class="toast" role="status" hidden></div>
     </main>
 
     <template id="itemTemplate">
@@ -124,11 +160,37 @@
             回転可
             <input class="item-rotation" type="checkbox" checked />
           </label>
+          <button class="duplicate-button" type="button" aria-label="複製">⧉</button>
           <button class="remove-button" type="button" aria-label="削除">×</button>
         </div>
       </div>
     </template>
 
+    <template id="containerTemplate">
+      <div class="item-row container-row">
+        <div class="item-name">
+          <input class="container-name" type="text" value="" placeholder="名前（任意）" aria-label="段ボールの名前" />
+        </div>
+        <div class="item-fields">
+          <label>幅
+            <input class="container-width" type="number" min="1" value="400" />
+          </label>
+          <label>奥行き
+            <input class="container-depth" type="number" min="1" value="400" />
+          </label>
+          <label>高さ
+            <input class="container-height" type="number" min="1" value="400" />
+          </label>
+          <button class="save-preset-button" type="button" title="プリセットに保存">保存</button>
+          <button class="remove-button" type="button" aria-label="削除">×</button>
+        </div>
+      </div>
+    </template>
+
+    <script src="settings-utils.js"></script>
+    <script src="exact-solver.js"></script>
+    <script src="exact-worker-source.js"></script>
+    <script src="exact-parallel.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

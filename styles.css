@@ -1,11 +1,39 @@
 :root {
+  color-scheme: light;
   --ink: #19212d;
   --muted: #667085;
+  --faint: #98a2b3;
   --line: #dde3ea;
   --soft: #f5f7f9;
   --brand: #eb6a37;
   --brand-dark: #ca4e20;
   --paper: #ffffff;
+  --bg: #edf1f4;
+  --field: #ffffff;
+  --field-line: #ccd4dd;
+  --item-bg: #fbfcfd;
+  --btn-ink: #475467;
+  --danger-bg: #fff0f0;
+  --canvas-bg: radial-gradient(circle at 50% 45%, #fafbfc 0, #edf1f4 100%);
+  --overlay: rgba(255, 255, 255, 0.92);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #e8edf3;
+  --muted: #9aa7b5;
+  --faint: #6b7a8c;
+  --line: #2c3644;
+  --soft: #1a222d;
+  --paper: #161e28;
+  --bg: #0d131b;
+  --field: #101823;
+  --field-line: #334154;
+  --item-bg: #131c27;
+  --btn-ink: #c3cedb;
+  --danger-bg: #3a1d1d;
+  --canvas-bg: radial-gradient(circle at 50% 45%, #1a242f 0, #10161f 100%);
+  --overlay: rgba(22, 30, 40, 0.92);
 }
 
 * { box-sizing: border-box; }
@@ -14,7 +42,7 @@ body {
   margin: 0;
   min-width: 320px;
   color: var(--ink);
-  background: #edf1f4;
+  background: var(--bg);
   font-family: Inter, "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
 }
 
@@ -30,14 +58,6 @@ body {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 20px;
-}
-
-.eyebrow {
-  margin: 0 0 4px;
-  color: var(--brand);
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
 }
 
 h1, h2 { margin: 0; }
@@ -68,18 +88,6 @@ h2 { font-size: 15px; }
   margin-bottom: 14px;
 }
 
-.unit-label {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.container-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-
 .mode-panel {
   padding-top: 14px;
   padding-bottom: 14px;
@@ -88,9 +96,9 @@ h2 { font-size: 15px; }
 .mode-panel select {
   width: 100%;
   height: 38px;
-  border: 1px solid #ccd4dd;
+  border: 1px solid var(--field-line);
   border-radius: 7px;
-  background: #fff;
+  background: var(--field);
   color: var(--ink);
   padding: 0 9px;
   font-size: 13px;
@@ -130,9 +138,9 @@ label {
 input {
   width: 100%;
   height: 38px;
-  border: 1px solid #ccd4dd;
+  border: 1px solid var(--field-line);
   border-radius: 7px;
-  background: #fff;
+  background: var(--field);
   color: var(--ink);
   padding: 0 9px;
   font-size: 14px;
@@ -152,7 +160,7 @@ input:focus {
   padding: 10px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #fbfcfd;
+  background: var(--item-bg);
 }
 
 .item-name {
@@ -216,12 +224,12 @@ input:focus {
   width: 28px;
   height: 34px;
   border-radius: 7px;
-  color: #98a2b3;
+  color: var(--faint);
   background: transparent;
   font-size: 18px;
 }
 
-.remove-button:hover { color: #d64545; background: #fff0f0; }
+.remove-button:hover { color: #d64545; background: var(--danger-bg); }
 
 .button {
   height: 48px;
@@ -241,8 +249,8 @@ input:focus {
 .button-secondary {
   height: 38px;
   padding: 0 16px;
-  color: #475467;
-  background: #fff;
+  color: var(--btn-ink);
+  background: var(--paper);
   border: 1px solid var(--line);
 }
 
@@ -276,7 +284,7 @@ input:focus {
   height: 30px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
+  background: var(--paper);
   color: var(--muted);
   cursor: pointer;
   font-size: 12px;
@@ -287,9 +295,7 @@ input:focus {
 .canvas-wrap {
   position: relative;
   height: 510px;
-  background:
-    linear-gradient(rgba(255,255,255,.5), rgba(255,255,255,.5)),
-    radial-gradient(circle at 50% 45%, #fafbfc 0, #edf1f4 100%);
+  background: var(--canvas-bg);
 }
 
 #packingCanvas {
@@ -309,7 +315,7 @@ input:focus {
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--overlay);
   box-shadow: 0 4px 12px rgba(25, 33, 45, 0.08);
 }
 .view-controls button {
@@ -317,8 +323,8 @@ input:focus {
   min-width: 38px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
-  color: #475467;
+  background: var(--paper);
+  color: var(--btn-ink);
   cursor: pointer;
   font-size: 11px;
   font-weight: 800;
@@ -333,7 +339,7 @@ input:focus {
   inset: 0;
   display: grid;
   place-items: center;
-  color: #98a2b3;
+  color: var(--faint);
   font-size: 13px;
   text-align: center;
 }
@@ -365,8 +371,131 @@ input:focus {
 }
 
 @media (max-width: 520px) {
-  .container-grid { grid-template-columns: 1fr; }
   .item-fields { grid-template-columns: repeat(2, minmax(0, 1fr)) 44px 28px; }
   .summary { padding: 14px; }
   .summary strong { font-size: 34px; }
+}
+
+.header-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+
+.panel-actions, .preset-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.preset-row { margin-top: 8px; }
+.preset-row select { flex: 1; min-width: 0; }
+.csv-box { margin-top: 10px; }
+.csv-format { margin: 6px 0; font-size: 12px; opacity: 0.75; }
+.csv-box textarea { width: 100%; box-sizing: border-box; }
+.bin-combination { display: block; margin-top: 4px; }
+
+.container-row .item-name { grid-template-columns: 1fr; }
+select, textarea {
+  border: 1px solid var(--field-line);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--ink);
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.preset-row button, .csv-box button, .save-preset-button {
+  border: 1px solid var(--field-line);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--btn-ink);
+  padding: 6px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mode-panel label[for="timeLimitSelect"] { margin-top: 9px; }
+
+html { -webkit-text-size-adjust: 100%; }
+body { overflow-x: hidden; }
+.app-header { flex-wrap: wrap; gap: 10px 14px; }
+.header-actions { margin-left: auto; }
+.button-secondary { min-height: 40px; }
+.icon-button { width: 36px; height: 36px; flex: none; }
+.panel-actions select, .preset-row select { height: 40px; }
+.preset-row { flex-wrap: wrap; }
+.preset-row select { flex: 1 1 140px; }
+.preset-row button { min-height: 40px; }
+.mode-panel select { height: 42px; }
+.check-row input, .rotation-label input { width: 20px; height: 20px; }
+.item-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.rotation-label { grid-column: span 2; flex-direction: row; align-items: center; justify-content: flex-start; }
+.duplicate-button, .remove-button { justify-self: end; }
+.container-row .item-fields { grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto; }
+.item-fields input[type="number"] { width: 100%; height: 40px; padding: 0 6px; text-align: center; }
+.duplicate-button, .remove-button, .save-preset-button {
+  height: 40px; min-width: 40px; align-self: end;
+}
+.duplicate-button {
+  border: 1px solid var(--field-line); border-radius: 7px;
+  background: var(--field); color: var(--btn-ink); cursor: pointer;
+}
+.rotation-label { justify-content: end; gap: 4px; }
+.bin-tabs { flex-wrap: wrap; justify-content: flex-end; }
+.bin-tab { min-width: 40px; height: 36px; }
+.view-controls button { height: 36px; min-width: 42px; }
+.summary { flex-wrap: wrap; gap: 8px 16px; }
+.csv-box textarea { font-size: 16px; }
+.csv-box button { min-height: 40px; margin-top: 6px; }
+#cancelSearchButton {
+  min-height: 40px; margin-top: 8px; padding: 0 14px;
+  border: 1px solid var(--field-line); border-radius: 7px;
+  background: var(--field); color: var(--btn-ink); cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .app-shell { padding: 16px 12px 28px; }
+  .layout { gap: 12px; }
+  .canvas-wrap { height: min(62vh, 430px); }
+  .visualization-heading { height: auto; min-height: 52px; padding: 8px 12px; gap: 8px; flex-wrap: wrap; }
+}
+
+@media (max-width: 520px) {
+  h1 { font-size: 22px; }
+  .app-header { margin-bottom: 14px; }
+  .header-actions { margin-left: 0; width: 100%; }
+  .header-actions .button { flex: 1; padding: 0 8px; }
+  .panel { padding: 14px 12px; }
+  .item-row { padding: 10px 8px; }
+  .item-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .container-row .item-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rotation-label { flex-direction: row; align-items: center; justify-content: flex-start; }
+  .duplicate-button, .remove-button, .save-preset-button { justify-self: end; }
+  input, select, textarea { font-size: 16px; }
+  .item-fields input[type="number"] { padding: 0 2px; }
+  .summary { min-height: 0; padding: 12px 14px; }
+  .summary strong { font-size: 32px; margin-left: 8px; }
+  .volume-summary { align-items: flex-start; }
+  .canvas-wrap { height: min(58vh, 380px); }
+  .button-primary { height: 52px; font-size: 16px; }
+}
+@media (max-width: 520px) {
+  .rotation-label { grid-column: span 2; }
+  .save-preset-button { grid-column: span 2; justify-self: stretch; }
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 100;
+  max-width: calc(100vw - 32px);
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 14px;
+  text-align: center;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+  pointer-events: none;
 }

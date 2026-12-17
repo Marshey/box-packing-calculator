@@ -6,9 +6,17 @@ const COLORS = [
 const $ = (selector, root = document) => root.querySelector(selector);
 const itemList = $("#itemList");
 const itemTemplate = $("#itemTemplate");
+const containerList = $("#containerList");
+const containerTemplate = $("#containerTemplate");
+let currentUnit = "mm";
+let resultBinContainers = null;
+let presets = SettingsUtils.normalizePresets(null);
 
 let itemCounter = 0;
 let packingResult = null;
+let resultContainer = null;
+let exactRunId = 0;
+let suppressInvalidate = false;
 let selectedBin = 0;
 let viewYaw = Math.PI / 4;
 let viewPitch = Math.PI / 5.2;
@@ -36,50 +44,141 @@ function addItem(values = {}) {
   $(".remove-button", row).addEventListener("click", () => {
     row.remove();
     if (!itemList.children.length) addItem();
+    invalidateResult();
+  });
+  $(".duplicate-button", row).addEventListener("click", () => {
+    addItem({
+      label: $(".item-label", row).value,
+      width: $(".item-width", row).value,
+      depth: $(".item-depth", row).value,
+      height: $(".item-height", row).value,
+      quantity: $(".item-quantity", row).value,
+      allowRotation: $(".item-rotation", row).checked
+    });
+    invalidateResult();
   });
   itemList.appendChild(fragment);
 }
 
-function reset() {
-  $("#containerWidth").value = 400;
-  $("#containerDepth").value = 400;
-  $("#containerHeight").value = 400;
+let containerCounter = 0;
+function addContainer(values = {}) {
+  containerCounter++;
+  const fragment = containerTemplate.content.cloneNode(true);
+  const row = $(".container-row", fragment);
+  $(".container-name", row).value =
+    values.name || "";
+  $(".container-width", row).value = values.width ?? 400;
+  $(".container-depth", row).value = values.depth ?? 400;
+  $(".container-height", row).value = values.height ?? 400;
+  $(".remove-button", row).addEventListener("click", () => {
+    row.remove();
+    if (!containerList.children.length) addContainer();
+    invalidateResult();
+  });
+  $(".save-preset-button", row).addEventListener("click", () => {
+    const preset = {
+      name: $(".container-name", row).value.trim() ||
+        `${$(".container-width", row).value}×${$(".container-depth", row).value}×${$(".container-height", row).value}`,
+      width: SettingsUtils.toMm($(".container-width", row).value, currentUnit),
+      depth: SettingsUtils.toMm($(".container-depth", row).value, currentUnit),
+      height: SettingsUtils.toMm($(".container-height", row).value, currentUnit)
+    };
+    if (![preset.width, preset.depth, preset.height]
+        .every(v => Number.isFinite(v) && v > 0)) return;
+    presets = presets.filter(p => p.name !== preset.name);
+    presets.push(preset);
+    savePresets();
+    renderPresets(preset.name);
+    $("#searchStatus").textContent = `プリセット「${preset.name}」を保存しました。`;
+  });
+  containerList.appendChild(fragment);
+}
+
+function reset(clearSaved = false) {
+  suppressInvalidate = true;
+  exactRunId++;
+  if (exactHandle) { exactHandle.cancel(); exactHandle = null; }
+  exactProgress = null;
+  $("#cancelSearchButton").hidden = true;
+  currentUnit = "mm";
+  $("#unitSelect").value = "mm";
+  containerList.replaceChildren();
+  containerCounter = 0;
+  addContainer({ width: 400, depth: 400, height: 400 });
   $("#searchMode").value = "heuristic";
+  $("#timeLimitSelect").value = "30";
   $("#stabilityCheck").checked = true;
   $("#searchStatus").textContent =
-    "高速な候補探索で最少箱数を推定します。厳密解ではありません。";
+    "";
   itemList.replaceChildren();
   itemCounter = 0;
   addItem({ label: "箱 1", width: 200, depth: 150, height: 100, quantity: 2 });
   packingResult = null;
+  resultContainer = null;
+  resultBinContainers = null;
+  suppressInvalidate = false;
   labelFaceChoices.clear();
   labelScreenPositions.clear();
   selectedBin = 0;
   $("#boxCount").textContent = "—";
   $("#fillRate").textContent = "—";
+  $("#binCombination").textContent = "";
   $("#binTabs").replaceChildren();
   $("#itemLegend").replaceChildren();
+  if (clearSaved) {
+    storageRemove(STATE_KEY);
+    const names = new Set(presets.map(p => p.name));
+    for (const preset of SettingsUtils.DEFAULT_PRESETS) {
+      if (!names.has(preset.name)) presets.push({ ...preset });
+    }
+    savePresets();
+    renderPresets();
+  }
   drawEmpty();
 }
 
+// 厳密探索には寸法を十進文字列のまま渡す（桁落ちを避けるため）。
 function readInputs() {
-  const container = {
-    width: Number($("#containerWidth").value),
-    depth: Number($("#containerDepth").value),
-    height: Number($("#containerHeight").value)
-  };
+  const containers = [];
+  const containersText = [];
+  let valid = true;
+  [...containerList.children].forEach((row, index) => {
+    const name = $(".container-name", row).value.trim();
+    const text = {
+      name,
+      width: SettingsUtils.toMmText($(".container-width", row).value, currentUnit),
+      depth: SettingsUtils.toMmText($(".container-depth", row).value, currentUnit),
+      height: SettingsUtils.toMmText($(".container-height", row).value, currentUnit)
+    };
+    const container = {
+      name,
+      width: Number(text.width),
+      depth: Number(text.depth),
+      height: Number(text.height)
+    };
+    if (![container.width, container.depth, container.height]
+        .every(v => Number.isFinite(v) && v > 0)) valid = false;
+    containers.push(container);
+    containersText.push(text);
+  });
+  if (!containers.length) valid = false;
 
   const items = [];
-  let valid = container.width > 0 && container.depth > 0 && container.height > 0;
   [...itemList.children].forEach((row, index) => {
-    const width = Number($(".item-width", row).value);
-    const depth = Number($(".item-depth", row).value);
-    const height = Number($(".item-height", row).value);
+    const widthText = SettingsUtils.toMmText(
+      $(".item-width", row).value, currentUnit);
+    const depthText = SettingsUtils.toMmText(
+      $(".item-depth", row).value, currentUnit);
+    const heightText = SettingsUtils.toMmText(
+      $(".item-height", row).value, currentUnit);
+    const width = Number(widthText);
+    const depth = Number(depthText);
+    const height = Number(heightText);
     const quantity = Number($(".item-quantity", row).value);
     const allowRotation = $(".item-rotation", row).checked;
     const label = $(".item-label", row).value.trim() || `箱 ${index + 1}`;
-
-    if (width <= 0 || depth <= 0 || height <= 0 || quantity <= 0 || !Number.isInteger(quantity)) {
+    if (![width, depth, height].every(v => Number.isFinite(v) && v > 0) ||
+      quantity <= 0 || !Number.isInteger(quantity)) {
       valid = false;
       return;
     }
@@ -91,14 +190,17 @@ function readInputs() {
         width,
         depth,
         height,
+        widthText,
+        depthText,
+        heightText,
         allowRotation,
         volume: width * depth * height,
         color: row.dataset.color
       });
     }
   });
-
-  return { container, items, valid };
+  if (items.length > 10000) valid = false;
+  return { containers, containersText, items, valid };
 }
 
 function orientations(item) {
@@ -128,7 +230,7 @@ function overlaps(a, b) {
          a.z < b.z + b.h && a.z + a.h > b.z;
 }
 
-function canPlace(bin, w, d, h, x, y, z, container) {
+function canPlace(bin, w, d, h, x, y, z, container, stability = true) {
   if (x + w > container.width + 1e-6 ||
       y + d > container.depth + 1e-6 ||
       z + h > container.height + 1e-6) return false;
@@ -136,7 +238,7 @@ function canPlace(bin, w, d, h, x, y, z, container) {
   if (bin.some(box => overlaps(candidate, box))) return false;
 
   if (z <= 1e-6) return true;
-  if (!$("#stabilityCheck")?.checked) return true;
+  if (!stability) return true;
 
   const topRects = bin
     .filter(box => Math.abs((box.z + box.h) - z) <= 1e-6)
@@ -174,13 +276,14 @@ function candidatePositions(bin) {
   return positions;
 }
 
-function findPlacement(bins, item, container) {
+function findPlacement(bins, binContainers, item, stability = true) {
   let best = null;
   for (let binIndex = 0; binIndex < bins.length; binIndex++) {
     const bin = bins[binIndex];
+    const container = binContainers[binIndex];
     for (const [w, d, h] of orientations(item)) {
       for (const position of candidatePositions(bin)) {
-        if (!canPlace(bin, w, d, h, position.x, position.y, position.z, container)) continue;
+        if (!canPlace(bin, w, d, h, position.x, position.y, position.z, container, stability)) continue;
         const score = [
           position.z,
           position.y,
@@ -192,15 +295,7 @@ function findPlacement(bins, item, container) {
           best = {
             binIndex,
             score,
-            box: {
-              ...item,
-              x: position.x,
-              y: position.y,
-              z: position.z,
-              w,
-              d,
-              h
-            }
+            box: { ...item, x: position.x, y: position.y, z: position.z, w, d, h }
           };
         }
       }
@@ -216,12 +311,13 @@ function compareScore(a, b) {
   return 0;
 }
 
-function pack(container, items, strategy = 0) {
+function pack(containers, items, strategy = 0, stability = true) {
+  const list = Array.isArray(containers) ? containers : [containers];
   const impossible = items.filter(item =>
-    orientations(item).every(([w, d, h]) =>
-      w > container.width || d > container.depth || h > container.height)
+    orientations(item).every(([w, d, h]) => list.every(container =>
+      w > container.width || d > container.depth || h > container.height))
   );
-  if (impossible.length) return { bins: [], impossible };
+  if (impossible.length) return { bins: [], binContainers: [], impossible };
 
   const strategies = [
     (a, b) => b.volume - a.volume,
@@ -234,271 +330,309 @@ function pack(container, items, strategy = 0) {
     (a, b) => Math.min(b.width, b.depth, b.height) - Math.min(a.width, a.depth, a.height)
   ];
   const sorted = [...items].sort(strategies[strategy % strategies.length]);
+  const pref = strategy % 2 === 0 ? 1 : -1;
+  const contOrder = list.map((c, i) => i).sort((a, b) =>
+    pref * (list[a].width * list[a].depth * list[a].height -
+            list[b].width * list[b].depth * list[b].height));
   const bins = [];
+  const binContainers = [];
 
   for (const item of sorted) {
     let placement = null;
-    for (const existingBin of bins) {
-      const candidate = findPlacement([existingBin], item, container);
+    for (let bi = 0; bi < bins.length; bi++) {
+      const candidate = findPlacement(
+        [bins[bi]], [binContainers[bi]], item, stability);
       if (candidate) {
-        const withIndex = { ...candidate, binIndex: bins.indexOf(existingBin) };
-        if (!placement || compareScore(withIndex.score, placement.score) < 0) placement = withIndex;
+        const withIndex = { ...candidate, binIndex: bi };
+        if (!placement || compareScore(withIndex.score, placement.score) < 0) {
+          placement = withIndex;
+        }
       }
     }
-
     if (placement) {
       bins[placement.binIndex].push(placement.box);
     } else {
-      const newBin = [];
-      const candidate = findPlacement([newBin], item, container);
-      if (candidate) {
-        candidate.binIndex = bins.length;
-        bins.push([candidate.box]);
-      } else {
-        return { bins: [], impossible: [item] };
+      let placed = false;
+      for (const ci of contOrder) {
+        const candidate = findPlacement([[]], [list[ci]], item, stability);
+        if (candidate) {
+          bins.push([candidate.box]);
+          binContainers.push({ ...list[ci], index: ci });
+          placed = true;
+          break;
+        }
       }
+      if (!placed) return { bins: [], binContainers: [], impossible: [item] };
     }
   }
-
-  return { bins, impossible: [] };
+  const totalVolume = binContainers.reduce(
+    (sum, c) => sum + c.width * c.depth * c.height, 0);
+  return { bins, binContainers, totalVolume, impossible: [] };
 }
 
-function exactPositions(bin) {
-  const positions = [{ x: 0, y: 0, z: 0 }];
-  for (const box of bin) {
-    positions.push({ x: box.x + box.w, y: box.y, z: box.z });
-    positions.push({ x: box.x, y: box.y + box.d, z: box.z });
-    positions.push({ x: box.x, y: box.y, z: box.z + box.h });
-    positions.push({ x: box.x + box.w, y: box.y + box.d, z: box.z });
-    positions.push({ x: box.x + box.w, y: box.y, z: box.z + box.h });
-    positions.push({ x: box.x, y: box.y + box.d, z: box.z + box.h });
-    positions.push({ x: box.x + box.w, y: box.y + box.d, z: box.z + box.h });
+function exactStatusText(result) {
+  const nodes = (result.nodes ?? 0).toLocaleString();
+  if (result.roundedInput) {
+    if (result.impossible?.length) {
+      return "寸法を丸めました。丸めた寸法では段ボールに" +
+        "収まらない箱があります。小数第12位以内で入力してください。";
+    }
+    if (result.cancelled) {
+      return "寸法を丸めました。探索を中止したため、" +
+        "表示は高速探索の配置です。" +
+        "小数第12位以内で入力してください。";
+    }
+    return `寸法を丸めました。丸めた問題では下限 ` +
+      `${result.lowerBound}箱 〜 上限 ${result.upperBound}箱 です。` +
+      `小数第12位以内で入力してください（探索ノード: ${nodes}）`;
   }
-  const seen = new Set();
-  return positions.filter(position => {
-    const key = `${position.x},${position.y},${position.z}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  if (result.impossible?.length) {
+    return "段ボールに収まらない箱があります。";
+  }
+  if (result.proved) {
+    return `最小値: ${result.bins.length}箱（探索ノード: ${nodes}）`;
+  }
+  const reason = result.cancelled ? "探索を中止しました" : "時間上限に達しました";
+  return `${reason}。最小値は下限 ${result.lowerBound}箱 〜 ` +
+    `上限 ${result.upperBound}箱 の範囲です。上限の配置を表示します` +
+    `（探索ノード: ${nodes}）`;
 }
 
-function exactPack(container, items) {
-  const impossible = items.filter(item =>
-    orientations(item).every(([w, d, h]) =>
-      w > container.width || d > container.depth || h > container.height)
-  );
-  if (impossible.length) return { bins: [], impossible, exact: true, nodes: 0 };
+let exactHandle = null;
+let exactProgress = null;
 
-  const containerVolume = container.width * container.depth * container.height;
-  const totalVolume = items.reduce((sum, item) => sum + item.volume, 0);
-  const lowerBound = Math.max(1, Math.ceil(totalVolume / containerVolume));
-  const upper = pack(container, items, 0).bins.length || items.length;
-  const deadline = performance.now() + 5000;
-  const nodeLimit = 350000;
-  let nodes = 0;
-  let timedOut = false;
+function invalidateResult() {
+  if (suppressInvalidate) return;
+  const wasRunning = exactHandle !== null;
+  exactRunId++;
+  if (exactHandle) { exactHandle.cancel(); exactHandle = null; }
+  exactProgress = null;
+  $("#cancelSearchButton").hidden = true;
+  if (packingResult || wasRunning) {
+    packingResult = null;
+    resultContainer = null;
+    resultBinContainers = null;
+    window.packingResult = null;
+    $("#boxCount").textContent = "—";
+    $("#fillRate").textContent = "—";
+    $("#binCombination").textContent = "";
+    $("#binTabs").replaceChildren();
+    $("#itemLegend").replaceChildren();
+    $("#searchStatus").textContent =
+      "入力が変更されました。再度「計算」を押してください。";
+    persistState({ settings: collectSettings(), result: null });
+    drawEmpty();
+  }
+}
 
-  for (let targetBins = lowerBound; targetBins <= Math.min(items.length, upper); targetBins++) {
-    const bins = [];
-    const remaining = items.map(item => ({ ...item }));
-    const memo = new Set();
+function combinationText(binContainers) {
+  if (!binContainers?.length) return "";
+  const counts = new Map();
+  for (const c of binContainers) {
+    const label = c.name && !/^段ボール( \d+)?$/.test(c.name) ? c.name :
+      `${c.width}×${c.depth}×${c.height}`;
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  return [...counts].map(([label, n]) => `${label}×${n}`).join("、");
+}
 
-    function stateKey(nextRemaining, binStates) {
-      const signatures = nextRemaining.map(item =>
-        `${item.width}x${item.depth}x${item.height}`
-      ).sort();
-      const binsKey = binStates
-        .map(bin => [...bin].map(box =>
-          `${box.x},${box.y},${box.z},${box.w},${box.d},${box.h}`
-        ).sort().join("|"))
-        .sort()
-        .join(";");
-      return `${signatures.join(",")}#${binsKey}`;
-    }
-
-    function search(nextRemaining) {
-      nodes++;
-      if (nodes >= nodeLimit || performance.now() >= deadline) {
-        timedOut = true;
-        return false;
-      }
-      if (!nextRemaining.length) return true;
-
-      const remainingVolume = nextRemaining.reduce((sum, item) => sum + item.volume, 0);
-      const freeVolume = bins.reduce((sum, bin) =>
-        sum + bin.reduce((used, box) => used - box.w * box.d * box.h, containerVolume),
-        0);
-      if (freeVolume < remainingVolume) return false;
-
-      const key = stateKey(nextRemaining, bins);
-      if (memo.has(key)) return false;
-      memo.add(key);
-
-      let candidates = [];
-      for (const item of nextRemaining) {
-        const signature = `${item.width}x${item.depth}x${item.height}`;
-        if (candidates.some(candidate => candidate.signature === signature)) continue;
-        candidates.push({
-          item,
-          signature,
-          volume: item.volume,
-          maxEdge: Math.max(item.width, item.depth, item.height)
-        });
-      }
-      candidates.sort((a, b) =>
-        b.volume - a.volume ||
-        b.maxEdge - a.maxEdge
-      );
-
-      for (const candidate of candidates) {
-        const itemIndex = nextRemaining.findIndex(item => item === candidate.item);
-        const item = nextRemaining[itemIndex];
-        const rest = nextRemaining.filter((_, index) => index !== itemIndex);
-
-        const placements = [];
-        for (let binIndex = 0; binIndex < bins.length; binIndex++) {
-          const bin = bins[binIndex];
-          for (const [w, d, h] of orientations(item)) {
-            for (const position of exactPositions(bin)) {
-              if (canPlace(bin, w, d, h, position.x, position.y, position.z, container)) {
-                placements.push({
-                  binIndex,
-                  box: { ...item, x: position.x, y: position.y, z: position.z, w, d, h }
-                });
-              }
-            }
-          }
-        }
-        if (bins.length < targetBins) {
-          for (const [w, d, h] of orientations(item)) {
-            if (w <= container.width && d <= container.depth && h <= container.height) {
-              placements.push({
-                binIndex: bins.length,
-                box: { ...item, x: 0, y: 0, z: 0, w, d, h }
-              });
-            }
-          }
-        }
-
-        placements.sort((a, b) =>
-          a.box.z - b.box.z ||
-          a.box.y - b.box.y ||
-          a.box.x - b.box.x
-        );
-        const seenPlacements = new Set();
-        for (const placement of placements) {
-          const keyPlacement = `${placement.binIndex}:${placement.box.x},${placement.box.y},${placement.box.z}:${placement.box.w},${placement.box.d},${placement.box.h}`;
-          if (seenPlacements.has(keyPlacement)) continue;
-          seenPlacements.add(keyPlacement);
-
-          if (placement.binIndex === bins.length) bins.push([]);
-          bins[placement.binIndex].push(placement.box);
-          if (search(rest)) return true;
-          bins[placement.binIndex].pop();
-          if (!bins[placement.binIndex].length && placement.binIndex === bins.length - 1) bins.pop();
-        }
-      }
-      return false;
-    }
-
-    if (search(remaining)) {
-      return {
-        bins: bins.map(bin => bin.map(box => ({ ...box }))),
-        impossible: [],
-        exact: true,
-        nodes,
-        timedOut: false
-      };
-    }
-    if (timedOut) break;
+function renderResult(keepBin = false) {
+  window.packingResult = packingResult;
+  resultBinContainers = packingResult.binContainers || resultBinContainers;
+  $("#binCombination").textContent =
+    combinationText(resultBinContainers);
+  if (packingResult.impossible.length && !packingResult.roundedInput) {
+    const names = [...new Set(packingResult.impossible.map(item => item.label))].join("、");
+    showError(`次の箱は段ボールに収まりません: ${names}`);
   }
 
-  const heuristic = pack(container, items, 0);
-  return {
-    ...heuristic,
-    exact: false,
-    nodes,
-    timedOut
-  };
+  $("#boxCount").textContent = packingResult.bins.length || "収容不可";
+  if (!packingResult.bins.length) {
+    $("#fillRate").textContent = "—";
+    $("#itemLegend").replaceChildren();
+    drawEmpty();
+    renderTabs();
+    return;
+  }
+
+  if (!keepBin) selectedBin = 0;
+  selectedBin = Math.min(selectedBin, packingResult.bins.length - 1);
+  updateFillRate(selectedBin);
+  renderTabs();
+  renderLegend();
+  drawPacking();
 }
 
 function calculate() {
-  const { container, items, valid } = readInputs();
+  const { containers, containersText, items, valid } = readInputs();
   if (!valid || items.length === 0) {
-    showError("幅・奥行き・高さ・個数を正しく入力してください。");
+    showError("幅・奥行き・高さ・個数を正しく入力してください（個数の合計は10000まで）。");
     return;
   }
 
   clearError();
-  const mode = $("#searchMode").value;
+  const snapshot = structuredClone({
+    containers,
+    containersText,
+    items,
+    mode: $("#searchMode").value,
+    stability: $("#stabilityCheck").checked,
+    timeLimitSec: Number($("#timeLimitSelect").value)
+  });
+  resultContainer = snapshot.containers[0];
+  resultBinContainers = null;
   const finish = () => {
-    window.packingResult = packingResult;
-    if (packingResult.impossible.length) {
-      const names = [...new Set(packingResult.impossible.map(item => item.label))].join("、");
-      showError(`次の箱は段ボールに収まりません: ${names}`);
-    }
-
-    $("#boxCount").textContent = packingResult.bins.length || "収容不可";
-    if (!packingResult.bins.length) {
-      $("#fillRate").textContent = "—";
-      $("#itemLegend").replaceChildren();
-      drawEmpty();
-      renderTabs();
-      return;
-    }
-
-    updateFillRate(0);
-    selectedBin = 0;
-    renderTabs();
-    renderLegend();
-    drawPacking();
+    renderResult();
+    persistState({
+      settings: collectSettings(),
+      container: resultContainer,
+      status: $("#searchStatus").textContent,
+      selectedBin,
+      result: serializeResult(packingResult)
+    });
   };
 
-  if (mode === "exact") {
-    $("#searchStatus").textContent = "全組み合わせ探索中...";
+  if (snapshot.mode === "exact") {
+    const { stability } = snapshot;
+    const timeLimitMs = snapshot.timeLimitSec > 0
+      ? snapshot.timeLimitSec * 1000 : Infinity;
+    const exactContainer = snapshot.containersText;
+    const exactItems = snapshot.items.map(item => ({
+      ...item,
+      width: item.widthText,
+      depth: item.depthText,
+      height: item.heightText
+    }));
+    const runId = ++exactRunId;
+    $("#searchStatus").textContent = "厳密探索中...";
     $("#boxCount").textContent = "...";
-    try {
-      const worker = new Worker("exact-worker.js");
-      worker.onmessage = event => {
-        packingResult = event.data;
-        if (packingResult.exact) {
-          $("#searchStatus").textContent =
-            `厳密探索完了（探索ノード: ${packingResult.nodes.toLocaleString()}）`;
-        } else if (packingResult.timedOut) {
-          $("#searchStatus").textContent =
-            `探索上限到達（探索ノード: ${packingResult.nodes.toLocaleString()}）。最良候補を表示します。`;
-        } else {
-          $("#searchStatus").textContent =
-            `厳密探索の範囲を確認し、代替候補を表示します（探索ノード: ${packingResult.nodes.toLocaleString()}）`;
-        }
-        finish();
-        worker.terminate();
-      };
-      worker.onerror = () => {
-        packingResult = exactPack(container, items);
-        $("#searchStatus").textContent =
-          `厳密探索完了（探索ノード: ${packingResult.nodes.toLocaleString()}）`;
-        finish();
-        worker.terminate();
-      };
-      worker.postMessage({
-        container,
-        items,
-        stability: $("#stabilityCheck").checked
-      });
-    } catch (_error) {
-      packingResult = exactPack(container, items);
-      $("#searchStatus").textContent =
-        `厳密探索完了（探索ノード: ${packingResult.nodes.toLocaleString()}）`;
+    const cancelButton = $("#cancelSearchButton");
+    cancelButton.hidden = false;
+    exactProgress = null;
+
+    const finishExact = result => {
+      if (runId !== exactRunId) return;
+      packingResult = result;
+      $("#searchStatus").textContent = exactStatusText(result);
+      cancelButton.hidden = true;
+      exactHandle = null;
       finish();
+    };
+    const failExact = error => {
+      if (runId !== exactRunId) return;
+      cancelButton.hidden = true;
+      exactHandle = null;
+      $("#boxCount").textContent = "—";
+      $("#searchStatus").textContent = "厳密探索を実行できませんでした。";
+      showError(String(error?.message || error));
+    };
+    const runSync = () => {
+      try {
+        finishExact(ExactSolver.solveExact(exactContainer, exactItems, {
+          stability, timeLimitMs
+        }));
+      } catch (error) {
+        failExact(error);
+      }
+    };
+
+    cancelButton.onclick = () => {
+      if (runId !== exactRunId) return;
+      if (exactHandle) {
+        exactHandle.cancel();
+        exactHandle = null;
+      }
+      const candidates = Array.from({ length: 7 }, (_, s) =>
+        pack(snapshot.containers, snapshot.items, s, stability))
+        .filter(r => r.impossible.length === 0)
+        .sort((a, b) => a.bins.length - b.bins.length ||
+          a.totalVolume - b.totalVolume);
+      const interim = exactProgress?.bins?.length ? {
+        bins: exactProgress.bins,
+        binContainers: exactProgress.binContainers,
+        totalVolume: exactProgress.totalVolume,
+        impossible: []
+      } : null;
+      const fallback = [interim, ...candidates].filter(Boolean)
+        .sort((a, b) => a.bins.length - b.bins.length ||
+          (a.totalVolume ?? Infinity) - (b.totalVolume ?? Infinity))[0] ||
+        pack(snapshot.containers, snapshot.items, 0, stability);
+      finishExact({
+        ...fallback,
+        proved: false,
+        cancelled: true,
+        roundedInput: exactProgress?.roundedInput ?? false,
+        lowerBound: Math.min(
+          exactProgress?.lowerBound ?? 1, fallback.bins.length || 1),
+        upperBound: fallback.bins.length,
+        nodes: exactProgress?.nodes ?? 0
+      });
+    };
+
+    const spawnWorker = () => {
+      if (window.EXACT_WORKER_SOURCE) {
+        try {
+          const blob = new Blob([window.EXACT_WORKER_SOURCE],
+            { type: "text/javascript" });
+          return new Worker(URL.createObjectURL(blob));
+        } catch {}
+      }
+      return new Worker("exact-worker.js");
+    };
+    try {
+      const workerCount = Math.max(1, Math.min(4,
+        navigator.hardwareConcurrency || 1));
+      exactHandle = ExactParallel.startParallelSolve({
+        spawnWorker,
+        workerCount,
+        container: exactContainer,
+        items: exactItems,
+        stability,
+        timeLimitMs,
+        onProgress: data => {
+          if (runId !== exactRunId) return;
+          const improved = data.bins?.length &&
+            (!exactProgress?.bins?.length ||
+             data.bins.length < exactProgress.bins.length ||
+             (data.bins.length === exactProgress.bins.length &&
+              (data.totalVolume ?? Infinity) <
+                (exactProgress.totalVolume ?? Infinity)));
+          exactProgress = { ...exactProgress, ...data };
+          $("#searchStatus").textContent =
+            `厳密探索中... 下限 ${data.lowerBound}箱 〜 上限 ${data.upperBound}箱` +
+            `（探索ノード: ${data.nodes.toLocaleString()}）` +
+            (data.roundedInput ? " ※寸法を丸めています" : "");
+          if (improved) {
+            packingResult = {
+              bins: data.bins,
+              binContainers: data.binContainers,
+              totalVolume: data.totalVolume,
+              impossible: []
+            };
+            renderResult(true);
+          }
+        }
+      });
+      exactHandle.promise.then(result => {
+        if (runId !== exactRunId || result.cancelled) return;
+        finishExact(result);
+      }).catch(() => {
+        if (runId !== exactRunId) return;
+        exactHandle = null;
+        runSync();
+      });
+    } catch {
+      exactHandle = null;
+      runSync();
     }
     return;
   } else {
-    const candidates = Array.from({ length: 7 }, (_, strategy) => pack(container, items, strategy));
+    const candidates = Array.from({ length: 7 }, (_, strategy) =>
+      pack(snapshot.containers, snapshot.items, strategy, snapshot.stability));
     packingResult = candidates
       .filter(result => result.impossible.length === 0)
-      .sort((a, b) => a.bins.length - b.bins.length)[0] || candidates[0];
+      .sort((a, b) => a.bins.length - b.bins.length ||
+        a.totalVolume - b.totalVolume)[0] || candidates[0];
     $("#searchStatus").textContent =
       "高速な候補探索で最少箱数を推定しています。厳密解ではありません。";
   }
@@ -523,11 +657,8 @@ function updateFillRate(binIndex) {
     $("#fillRate").textContent = "—";
     return;
   }
-  const container = {
-    width: Number($("#containerWidth").value),
-    depth: Number($("#containerDepth").value),
-    height: Number($("#containerHeight").value)
-  };
+  const container = resultBinContainers?.[binIndex] || resultContainer;
+  if (!container) return;
   const bin = packingResult.bins[binIndex];
   const containerVolume = container.width * container.depth * container.height;
   const itemVolume = bin.reduce((sum, box) => sum + box.w * box.d * box.h, 0);
@@ -542,12 +673,21 @@ function renderTabs() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = `bin-tab${index === selectedBin ? " active" : ""}`;
+    const name = resultBinContainers?.[index]?.name;
     button.textContent = String(index + 1);
+    if (name) button.title = name;
     button.addEventListener("click", () => {
       selectedBin = index;
       renderTabs();
       updateFillRate(index);
       drawPacking();
+      try {
+        const state = JSON.parse(storageGet(STATE_KEY) || "null");
+        if (state?.result) {
+          state.selectedBin = index;
+          persistState(state);
+        }
+      } catch {}
     });
     tabs.appendChild(button);
   });
@@ -679,7 +819,7 @@ function drawDepthBufferedFaces(ctx, width, height, faces, forward) {
 }
 
 function drawBoxSilhouettes(ctx, zInfo) {
-  ctx.fillStyle = "#111111";
+  ctx.fillStyle = canvasColors().edge;
   for (let y = 0; y < zInfo.height; y++) {
     for (let x = 0; x < zInfo.width; x++) {
       const index = y * zInfo.width + x;
@@ -698,7 +838,7 @@ function drawBoxSilhouettes(ctx, zInfo) {
 }
 
 function drawCleanVisibleEdges(ctx, faces, forward, zInfo) {
-  ctx.strokeStyle = "#111111";
+  ctx.strokeStyle = canvasColors().edge;
   ctx.lineWidth = 0.8;
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
@@ -771,11 +911,8 @@ function drawPacking() {
   const { ctx, width, height } = resizeCanvas();
   ctx.clearRect(0, 0, width, height);
 
-  const container = {
-    width: Number($("#containerWidth").value),
-    depth: Number($("#containerDepth").value),
-    height: Number($("#containerHeight").value)
-  };
+  const container = resultBinContainers?.[selectedBin] || resultContainer;
+  if (!container) return;
   const bin = packingResult.bins[selectedBin];
   const cp = Math.cos(viewPitch);
   const sp = Math.sin(viewPitch);
@@ -816,7 +953,7 @@ function drawPacking() {
     [[0,0,0],[0,0,container.height]], [[container.width,0,0],[container.width,0,container.height]],
     [[container.width,container.depth,0],[container.width,container.depth,container.height]], [[0,container.depth,0],[0,container.depth,container.height]]
   ];
-  ctx.strokeStyle = "#111111";
+  ctx.strokeStyle = canvasColors().edge;
   ctx.lineWidth = 0.8;
   edges.forEach(([a, b]) => {
     const pa = project(a);
@@ -1000,31 +1137,43 @@ function drawPacking() {
       ctx.font = "700 11px Inter, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
+      ctx.strokeStyle = canvasColors().labelStroke;
       ctx.lineWidth = 3;
       ctx.strokeText(`${box.label}-${count}`, x, y);
-      ctx.fillStyle = "rgba(25, 33, 45, 0.78)";
+      ctx.fillStyle = canvasColors().labelFill;
       ctx.fillText(`${box.label}-${count}`, x, y);
     }
   });
 
-  ctx.fillStyle = "#667085";
+  ctx.fillStyle = canvasColors().caption;
   ctx.font = "12px Inter, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText(`段ボール ${selectedBin + 1} / ${packingResult.bins.length}`, 18, 28);
+  const binName = resultBinContainers?.[selectedBin]?.name;
+  ctx.fillText(
+    `${selectedBin + 1} / ${packingResult.bins.length}` +
+    (binName ? `（${binName}）` : ""), 18, 28);
 }
 
-$("#addItemButton").addEventListener("click", () => addItem());
+$("#addItemButton").addEventListener("click", () => {
+  addItem();
+  invalidateResult();
+});
 $("#calculateButton").addEventListener("click", calculate);
-$("#resetButton").addEventListener("click", reset);
+$("#resetButton").addEventListener("click", () => reset(true));
 $("#searchMode").addEventListener("change", () => {
   if ($("#searchMode").value === "exact") {
     $("#searchStatus").textContent =
-      "全組み合わせ探索を使用します。箱が多い場合は時間制限があります。";
+      "厳密探索を使用します。時間上限を超えた場合は下限と上限を表示します。";
   } else {
     $("#searchStatus").textContent =
-      "高速な候補探索で最少箱数を推定します。厳密解ではありません。";
+      "";
   }
+});
+document.addEventListener("input", event => {
+  if (event.target.closest(".controls")) invalidateResult();
+});
+document.addEventListener("change", event => {
+  if (event.target.closest(".controls")) invalidateResult();
 });
 window.addEventListener("resize", () => packingResult?.bins.length ? drawPacking() : drawEmpty());
 
@@ -1080,4 +1229,399 @@ $("#viewReset").addEventListener("click", () => {
   if (packingResult?.bins.length) drawPacking();
 });
 
-reset();
+const THEME_KEY = "box-packing-theme";
+const STATE_KEY = "box-packing-state";
+const storageBackend = (() => {
+  try {
+    localStorage.setItem("__box_packing_test__", "1");
+    localStorage.removeItem("__box_packing_test__");
+    return "local";
+  } catch {
+    return "cookie";
+  }
+})();
+
+function storageGet(key) {
+  try {
+    if (storageBackend === "local") return localStorage.getItem(key);
+    const match = document.cookie.match(
+      new RegExp("(?:^|; )" + key + "=([^;]*)"));
+    return match ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key, value) {
+  if (storageBackend === "local") {
+    localStorage.setItem(key, value);
+    return;
+  }
+  const encoded = encodeURIComponent(value);
+  if (key.length + encoded.length > 3800) throw new Error("too large");
+  document.cookie = `${key}=${encoded}; max-age=31536000; path=/; SameSite=Lax`;
+}
+
+function storageRemove(key) {
+  try {
+    if (storageBackend === "local") localStorage.removeItem(key);
+    else document.cookie = `${key}=; max-age=0; path=/; SameSite=Lax`;
+  } catch {}
+}
+
+function canvasColors() {
+  return document.documentElement.dataset.theme === "dark"
+    ? { edge: "#e8edf3", labelStroke: "rgba(10, 14, 20, 0.9)",
+        labelFill: "rgba(240, 244, 248, 0.92)", caption: "#9aa7b5" }
+    : { edge: "#111111", labelStroke: "rgba(255, 255, 255, 0.95)",
+        labelFill: "rgba(25, 33, 45, 0.78)", caption: "#667085" };
+}
+
+function applyTheme(theme, save = false) {
+  document.documentElement.dataset.theme = theme;
+  $("#themeButton").textContent = theme === "dark" ? "ライト" : "ダーク";
+  $("#themeButton").setAttribute("aria-pressed", String(theme === "dark"));
+  if (save) {
+    try { storageSet(THEME_KEY, theme); } catch {}
+  }
+  if (packingResult?.bins.length) drawPacking();
+  else drawEmpty();
+}
+
+function initTheme() {
+  const saved = storageGet(THEME_KEY);
+  const theme = saved === "dark" || saved === "light"
+    ? saved
+    : document.documentElement.dataset.theme === "dark" ||
+        matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  applyTheme(theme);
+  $("#themeButton").addEventListener("click", () => {
+    applyTheme(
+      document.documentElement.dataset.theme === "dark" ? "light" : "dark",
+      true);
+  });
+  matchMedia("(prefers-color-scheme: dark)")
+    .addEventListener?.("change", event => {
+      if (!storageGet(THEME_KEY)) applyTheme(event.matches ? "dark" : "light");
+    });
+}
+
+function serializeResult(result) {
+  if (!result) return null;
+  const bound = value => Number.isFinite(value) ? value : null;
+  return {
+    bins: result.bins.map(bin => bin.map(box => ({
+      id: box.id, group: box.group, label: box.label, color: box.color,
+      x: box.x, y: box.y, z: box.z, w: box.w, d: box.d, h: box.h
+    }))),
+    binContainers: result.binContainers || null,
+    totalVolume: result.totalVolume ?? null,
+    impossible: (result.impossible || []).map(item => ({ label: item.label })),
+    proved: !!result.proved,
+    cancelled: !!result.cancelled,
+    timedOut: !!result.timedOut,
+    roundedInput: !!result.roundedInput,
+    lowerBound: bound(result.lowerBound),
+    upperBound: bound(result.upperBound),
+    nodes: result.nodes ?? 0
+  };
+}
+
+function persistState(state) {
+  try {
+    storageSet(STATE_KEY, JSON.stringify({ version: 1, ...state }));
+  } catch {
+    try {
+      storageSet(STATE_KEY, JSON.stringify(
+        { version: 1, settings: state.settings, result: null }));
+    } catch {}
+  }
+}
+
+function restoreState() {
+  let state = null;
+  try {
+    state = JSON.parse(storageGet(STATE_KEY) || "null");
+  } catch {}
+  if (!state || typeof state !== "object" || !state.settings) return false;
+  applySettings(state.settings);
+  const result = state.result;
+  const validBox = box => box && [box.x, box.y, box.z, box.w, box.d, box.h]
+    .every(value => Number.isFinite(value));
+  if (!result || !Array.isArray(result.bins) ||
+      !result.bins.every(bin => Array.isArray(bin) && bin.every(validBox))) {
+    $("#boxCount").textContent = "—";
+    $("#fillRate").textContent = "—";
+    drawEmpty();
+    $("#searchStatus").textContent = $("#searchMode").value === "exact"
+      ? "厳密探索を使用します。時間上限を超えた場合は下限と上限を表示します。"
+      : "";
+    return true;
+  }
+  packingResult = {
+    ...result,
+    impossible: Array.isArray(result.impossible) ? result.impossible : [],
+    lowerBound: result.lowerBound ?? Infinity,
+    upperBound: result.upperBound ?? Infinity
+  };
+  resultContainer = state.container ||
+    state.result.binContainers?.[0] || null;
+  resultBinContainers = state.result.binContainers || null;
+  selectedBin = Number.isInteger(state.selectedBin) ? state.selectedBin : 0;
+  renderResult(true);
+  if (typeof state.status === "string" && state.status) {
+    $("#searchStatus").textContent = `${state.status}（前回の結果）`;
+  }
+  return true;
+}
+
+initTheme();
+initPresets();
+const sharedParam = new URLSearchParams(location.search).get("s");
+let sharedApplied = false;
+if (sharedParam) {
+  try {
+    applySettings(SettingsUtils.decodeSettings(sharedParam));
+    sharedApplied = true;
+  } catch {}
+}
+if (!sharedApplied && !restoreState()) reset();
+
+// 隠しデモ: タイトル5回タップでランダムな箱を追加して計算。
+(() => {
+  const title = document.querySelector(".app-header h1");
+  if (!title) return;
+  title.style.cursor = "default";
+  title.style.userSelect = "none";
+  let taps = [];
+  title.addEventListener("click", () => {
+    const now = performance.now();
+    taps = taps.filter(t => now - t < 3000);
+    taps.push(now);
+    if (taps.length < 5) return;
+    taps = [];
+    const firstRow = containerList.querySelector(".container-row");
+    const cw = SettingsUtils.toMm(
+      $(".container-width", firstRow).value, currentUnit) || 400;
+    const cd = SettingsUtils.toMm(
+      $(".container-depth", firstRow).value, currentUnit) || 400;
+    const ch = SettingsUtils.toMm(
+      $(".container-height", firstRow).value, currentUnit) || 400;
+    const randDim = size =>
+      Math.max(1, Math.round(size * (2 + Math.random() * 2) / 8));
+    const types = 4 + Math.floor(Math.random() * 3);
+    let total = 6 + Math.floor(Math.random() * 7);
+    for (let i = 0; i < types; i++) {
+      const quantity = i === types - 1
+        ? Math.max(1, total)
+        : 1 + Math.floor(Math.random() * Math.max(1, total - (types - i - 1)));
+      total -= quantity;
+      addItem({
+        width: SettingsUtils.fromMm(randDim(cw), currentUnit),
+        depth: SettingsUtils.fromMm(randDim(cd), currentUnit),
+        height: SettingsUtils.fromMm(randDim(ch), currentUnit),
+        quantity
+      });
+    }
+    calculate();
+  });
+})();
+
+function collectSettings() {
+  const dim = (row, selector) =>
+    SettingsUtils.toMm($(selector, row).value, currentUnit);
+  return {
+    version: 2,
+    containers: [...containerList.querySelectorAll(".container-row")]
+      .map(row => ({
+        name: $(".container-name", row).value,
+        width: dim(row, ".container-width"),
+        depth: dim(row, ".container-depth"),
+        height: dim(row, ".container-height")
+      })),
+    searchMode: $("#searchMode").value,
+    stability: $("#stabilityCheck").checked,
+    timeLimitSec: Number($("#timeLimitSelect").value),
+    unit: currentUnit,
+    items: [...itemList.querySelectorAll(".item-row")].map(row => ({
+      label: $(".item-label", row).value,
+      width: dim(row, ".item-width"),
+      depth: dim(row, ".item-depth"),
+      height: dim(row, ".item-height"),
+      quantity: Number($(".item-quantity", row).value),
+      allowRotation: $(".item-rotation", row).checked
+    }))
+  };
+}
+
+function applySettings(settings) {
+  const num = (value, fallback) =>
+    Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
+  suppressInvalidate = true;
+  currentUnit = settings.unit === "cm" ? "cm" : "mm";
+  $("#unitSelect").value = currentUnit;
+  const disp = value => SettingsUtils.fromMm(value, currentUnit);
+  const containers = Array.isArray(settings.containers) &&
+      settings.containers.length
+    ? settings.containers
+    : [settings.container || {}];
+  containerList.replaceChildren();
+  containerCounter = 0;
+  for (const c of containers) {
+    addContainer({
+      name: typeof c.name === "string" ? c.name : undefined,
+      width: disp(num(c.width, 400)),
+      depth: disp(num(c.depth, 400)),
+      height: disp(num(c.height, 400))
+    });
+  }
+  $("#searchMode").value = settings.searchMode === "exact" ? "exact" : "heuristic";
+  $("#stabilityCheck").checked = settings.stability !== false;
+  $("#timeLimitSelect").value =
+    [10, 30, 60, 0].includes(Number(settings.timeLimitSec))
+      ? String(Number(settings.timeLimitSec)) : "30";
+  itemList.replaceChildren();
+  itemCounter = 0;
+  const items = Array.isArray(settings.items) && settings.items.length
+    ? settings.items : [{}];
+  for (const item of items) {
+    addItem({
+      label: typeof item.label === "string" ? item.label : undefined,
+      width: disp(num(item.width, 200)),
+      depth: disp(num(item.depth, 150)),
+      height: disp(num(item.height, 100)),
+      quantity: Math.max(1, Math.round(num(item.quantity, 1))),
+      allowRotation: item.allowRotation !== false
+    });
+  }
+  suppressInvalidate = false;
+  invalidateResult();
+}
+
+const PRESET_KEY = "box-packing-presets";
+function savePresets() {
+  try { storageSet(PRESET_KEY, JSON.stringify(presets)); } catch {}
+}
+function renderPresets(selectedName) {
+  const select = $("#presetSelect");
+  select.replaceChildren();
+  presets.forEach((preset, index) => {
+    const option = document.createElement("option");
+    option.value = String(index);
+    option.textContent =
+      `${preset.name}（${preset.width}×${preset.depth}×${preset.height}）`;
+    if (preset.name === selectedName) option.selected = true;
+    select.appendChild(option);
+  });
+}
+function initPresets() {
+  try {
+    presets = SettingsUtils.normalizePresets(
+      JSON.parse(storageGet(PRESET_KEY) || "null"));
+  } catch {
+    presets = SettingsUtils.normalizePresets(null);
+  }
+  renderPresets();
+  $("#addPresetButton").addEventListener("click", () => {
+    const preset = presets[Number($("#presetSelect").value)];
+    if (!preset) return;
+    addContainer({
+      name: preset.name,
+      width: SettingsUtils.fromMm(preset.width, currentUnit),
+      depth: SettingsUtils.fromMm(preset.depth, currentUnit),
+      height: SettingsUtils.fromMm(preset.height, currentUnit)
+    });
+    invalidateResult();
+  });
+  $("#deletePresetButton").addEventListener("click", () => {
+    const index = Number($("#presetSelect").value);
+    if (!presets[index]) return;
+    presets.splice(index, 1);
+    savePresets();
+    renderPresets();
+  });
+  $("#addContainerButton").addEventListener("click", () => {
+    addContainer({
+      width: SettingsUtils.fromMm(400, currentUnit),
+      depth: SettingsUtils.fromMm(400, currentUnit),
+      height: SettingsUtils.fromMm(400, currentUnit)
+    });
+    invalidateResult();
+  });
+}
+
+$("#unitSelect").addEventListener("change", () => {
+  const next = $("#unitSelect").value === "cm" ? "cm" : "mm";
+  if (next === currentUnit) return;
+  const convert = input => {
+    const mm = SettingsUtils.toMmText(input.value, currentUnit);
+    input.value = SettingsUtils.fromMmText(mm, next);
+  };
+  document.querySelectorAll(
+    ".container-width, .container-depth, .container-height, " +
+    ".item-width, .item-depth, .item-height").forEach(convert);
+  currentUnit = next;
+  persistState({ settings: collectSettings(), result: null });
+});
+
+$("#csvAddButton").addEventListener("click", () => {
+  const { items, errors } = SettingsUtils.parseCsvItems($("#csvInput").value);
+  for (const item of items) {
+    addItem({
+      label: item.label || undefined,
+      width: item.width,
+      depth: item.depth,
+      height: item.height,
+      quantity: item.quantity,
+      allowRotation: item.allowRotation
+    });
+  }
+  if (items.length) invalidateResult();
+  $("#searchStatus").textContent = errors.length
+    ? `${items.length}件追加しました。${errors.join("、")}行目は読み取れませんでした。`
+    : `${items.length}件追加しました。`;
+  if (items.length && !errors.length) $("#csvInput").value = "";
+});
+
+let toastTimer = null;
+function showToast(text) {
+  const toast = $("#toast");
+  toast.textContent = text;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 2500);
+}
+
+$("#csvCopyButton").addEventListener("click", async () => {
+  const items = [...itemList.querySelectorAll(".item-row")].map(row => ({
+    label: $(".item-label", row).value,
+    width: $(".item-width", row).value,
+    depth: $(".item-depth", row).value,
+    height: $(".item-height", row).value,
+    quantity: $(".item-quantity", row).value,
+    allowRotation: $(".item-rotation", row).checked
+  }));
+  const csv = SettingsUtils.formatCsvItems(items);
+  try {
+    await navigator.clipboard.writeText(csv);
+    showToast("CSVをコピーしました");
+  } catch {
+    $("#csvInput").value = csv;
+    showToast("コピーできませんでした");
+  }
+});
+
+$("#shareButton").addEventListener("click", async () => {
+  const encoded = SettingsUtils.encodeSettings(collectSettings());
+  const url = `${location.href.split(/[?#]/)[0]}?s=${encoded}`;
+  if (url.length > 8000) {
+    showToast("設定が大きすぎてリンクにできません");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    showToast("リンクをコピーしました");
+  } catch {
+    $("#searchStatus").textContent = url;
+  }
+});
