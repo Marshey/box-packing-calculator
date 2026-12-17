@@ -89,8 +89,36 @@ h2 { font-size: 15px; }
 }
 
 .mode-panel {
-  padding-top: 14px;
-  padding-bottom: 14px;
+  padding: 14px 18px;
+}
+
+.mode-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px;
+}
+
+.mode-controls .check-row {
+  align-self: start;
+  margin-top: 0;
+}
+
+.mode-controls .button-primary {
+  grid-column: 2;
+  justify-self: end;
+  align-self: start;
+  min-width: 120px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+
+.search-progress {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
 }
 
 .mode-panel select {
@@ -106,7 +134,8 @@ h2 { font-size: 15px; }
 }
 
 .search-status {
-  margin: 8px 0 0;
+  flex: 1;
+  margin: 0;
   color: var(--muted);
   font-size: 11px;
   line-height: 1.5;
@@ -152,7 +181,7 @@ input:focus {
   box-shadow: 0 0 0 3px rgba(235, 106, 55, 0.11);
 }
 
-.items-panel { flex: 1; min-height: 220px; }
+.items-panel { min-height: 220px; }
 .item-list { display: flex; flex-direction: column; gap: 8px; }
 
 .item-row {
@@ -277,6 +306,15 @@ input:focus {
 .volume-summary strong { margin: 0; font-size: 18px; }
 
 .visual-panel { overflow: hidden; }
+.visual-summary {
+  min-height: 88px;
+  padding: 16px 22px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
 .visualization-heading { height: 58px; margin: 0; padding: 0 18px; border-bottom: 1px solid var(--line); }
 .bin-tabs { display: flex; gap: 5px; }
 .bin-tab {
@@ -413,8 +451,6 @@ select, textarea {
   cursor: pointer;
   white-space: nowrap;
 }
-.mode-panel label[for="timeLimitSelect"] { margin-top: 9px; }
-
 html { -webkit-text-size-adjust: 100%; }
 body { overflow-x: hidden; }
 .app-header { flex-wrap: wrap; gap: 10px 14px; }
@@ -447,7 +483,7 @@ body { overflow-x: hidden; }
 .csv-box textarea { font-size: 16px; }
 .csv-box button { min-height: 40px; margin-top: 6px; }
 #cancelSearchButton {
-  min-height: 40px; margin-top: 8px; padding: 0 14px;
+  min-height: 40px; margin-top: 0; padding: 0 14px;
   border: 1px solid var(--field-line); border-radius: 7px;
   background: var(--field); color: var(--btn-ink); cursor: pointer;
 }

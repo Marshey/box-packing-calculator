@@ -54,29 +54,6 @@
             </div>
           </div>
 
-          <div class="panel mode-panel">
-            <label for="searchMode">探索モード
-              <select id="searchMode">
-                <option value="heuristic">高速探索</option>
-                <option value="exact">厳密探索</option>
-              </select>
-            </label>
-            <label class="check-row">
-              <input id="stabilityCheck" type="checkbox" checked />
-              重力・支持面を考慮
-            </label>
-            <label for="timeLimitSelect">時間上限
-              <select id="timeLimitSelect">
-                <option value="10">10秒</option>
-                <option value="30" selected>30秒</option>
-                <option value="60">60秒</option>
-                <option value="0">無制限</option>
-              </select>
-            </label>
-            <p id="searchStatus" class="search-status"></p>
-            <button id="cancelSearchButton" type="button" hidden>探索を中止</button>
-          </div>
-
           <div class="panel items-panel">
             <div class="panel-heading">
               <h2>箱</h2>
@@ -92,26 +69,52 @@
             </details>
           </div>
 
-          <button id="calculateButton" class="button button-primary" type="button">
-            計算
-          </button>
         </aside>
 
         <section class="results">
-          <div id="resultSummary" class="summary" aria-live="polite">
-            <div>
-              <span class="summary-label">必要数</span>
-              <strong id="boxCount">—</strong>
-              <span class="summary-unit">箱</span>
+          <div class="panel mode-panel">
+            <div class="mode-controls">
+              <label for="searchMode">探索モード
+                <select id="searchMode">
+                  <option value="heuristic">高速探索</option>
+                  <option value="exact">厳密探索</option>
+                </select>
+              </label>
+              <label for="timeLimitSelect">時間上限
+                <select id="timeLimitSelect">
+                  <option value="10">10秒</option>
+                  <option value="30" selected>30秒</option>
+                  <option value="60">60秒</option>
+                  <option value="0">無制限</option>
+                </select>
+              </label>
+              <label class="check-row">
+                <input id="stabilityCheck" type="checkbox" checked />
+                重力・支持面を考慮
+              </label>
+              <button id="calculateButton" class="button button-primary" type="button">
+                計算
+              </button>
             </div>
-            <div class="volume-summary">
-              <span>充填率</span>
-              <strong id="fillRate">—</strong>
-              <span id="binCombination" class="bin-combination"></span>
+            <div class="search-progress">
+              <p id="searchStatus" class="search-status"></p>
+              <button id="cancelSearchButton" type="button" hidden>探索を中止</button>
             </div>
           </div>
 
           <div class="visual-panel">
+            <div id="resultSummary" class="summary visual-summary" aria-live="polite">
+              <div>
+                <span class="summary-label">必要数</span>
+                <strong id="boxCount">—</strong>
+                <span class="summary-unit">箱</span>
+              </div>
+              <div class="volume-summary">
+                <span>充填率</span>
+                <strong id="fillRate">—</strong>
+                <span id="binCombination" class="bin-combination"></span>
+              </div>
+            </div>
             <div class="panel-heading visualization-heading">
               <h2>配置</h2>
               <div id="binTabs" class="bin-tabs"></div>
